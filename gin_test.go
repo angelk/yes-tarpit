@@ -68,11 +68,11 @@ func TestGinMiddleware_EnvReturnsDummy404(t *testing.T) {
 	r.ServeHTTP(rec, req)
 	elapsed := time.Since(start)
 
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("expected status 404, got %d", rec.Code)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected status 200, got %d", rec.Code)
 	}
-	if elapsed < delay {
-		t.Fatalf("expected sleep >= %v, got %v", delay, elapsed)
+	if elapsed >= delay {
+		t.Fatalf("expected no sleep for .env, got %v", elapsed)
 	}
 	body := rec.Body.String()
 	if !strings.Contains(body, "API_KEY=") || !strings.Contains(body, "DB_PASSWORD=") {

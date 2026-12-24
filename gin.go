@@ -16,16 +16,16 @@ func GinMiddleware(opts ...Option) gin.HandlerFunc {
 		if c.Writer.Status() != http.StatusNotFound {
 			return
 		}
-		sleep(c.Request.Context(), cfg.delay)
 		if isEnvRequest(c.Request.URL.Path) {
-			c.Data(http.StatusNotFound, "text/plain; charset=utf-8", []byte(generateDummyEnv()))
+			c.Data(http.StatusOK, "text/plain; charset=utf-8", []byte(generateDummyEnv()))
 			return
 		}
 		if isArchiveRequest(c.Request.URL.Path) {
 			c.Header("Content-Disposition", archiveContentDisposition(c.Request.URL.Path))
-			c.Data(http.StatusNotFound, "application/octet-stream", generateDummyArchive())
+			c.Data(http.StatusOK, "application/octet-stream", generateDummyArchive())
 			return
 		}
+		sleep(c.Request.Context(), cfg.delay)
 		if !c.Writer.Written() {
 			c.Status(http.StatusNotFound)
 		}

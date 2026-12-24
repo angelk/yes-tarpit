@@ -40,20 +40,20 @@ func HTTPMiddleware(opts ...Option) func(http.Handler) http.Handler {
 			if !rec.is404 {
 				return
 			}
-			sleep(r.Context(), cfg.delay)
 			if isEnvRequest(r.URL.Path) {
 				w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-				w.WriteHeader(http.StatusNotFound)
+				w.WriteHeader(http.StatusOK)
 				_, _ = w.Write([]byte(generateDummyEnv()))
 				return
 			}
 			if isArchiveRequest(r.URL.Path) {
 				w.Header().Set("Content-Type", "application/octet-stream")
 				w.Header().Set("Content-Disposition", archiveContentDisposition(r.URL.Path))
-				w.WriteHeader(http.StatusNotFound)
+				w.WriteHeader(http.StatusOK)
 				_, _ = w.Write(generateDummyArchive())
 				return
 			}
+			sleep(r.Context(), cfg.delay)
 			w.WriteHeader(http.StatusNotFound)
 			if rec.body.Len() > 0 {
 				_, _ = w.Write(rec.body.Bytes())
