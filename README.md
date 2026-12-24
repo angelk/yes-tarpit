@@ -64,10 +64,16 @@ func main() {
 }
 ```
 
-## Test Server
+## Test Servers
 
-A sample server with real static files is included in [testserver/](file:///app/yes-tarpit/testserver):
+Sample servers with real static files are included in [testserver/](file:///app/yes-tarpit/testserver) (configured with a `3s` delay):
 
+**`net/http`:**
 ```bash
-go run ./testserver
+go run ./testserver/http
+```
+
+**Gin:**
+```bash
+go run ./testserver/gin
 ```

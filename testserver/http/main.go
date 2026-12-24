@@ -1,27 +1,23 @@
 package main
 
 import (
-	"embed"
-	"io/fs"
 	"log"
 	"net/http"
 	"os"
 	"time"
 
 	tarpit "github.com/angelk/yes-tarpit"
+	"github.com/angelk/yes-tarpit/testserver"
 )
 
-//go:embed public/*
-var publicFS embed.FS
-
 func main() {
-	sub, err := fs.Sub(publicFS, "public")
+	fsys, err := testserver.PublicFS()
 	if err != nil {
 		log.Fatal(err)
 	}
 
 	mux := http.NewServeMux()
-	mux.Handle("/", http.FileServer(http.FS(sub)))
+	mux.Handle("/", http.FileServer(fsys))
 
 	addr := os.Getenv("ADDR")
 	if addr == "" {
@@ -29,7 +25,7 @@ func main() {
 	}
 
 	delay := 3 * time.Second
-	log.Printf("listening on %s (tarpit delay: %s)", addr, delay)
+	log.Printf("net/http testserver listening on %s (tarpit delay: %s)", addr, delay)
 	if err := http.ListenAndServe(addr, tarpit.HTTPMiddleware(tarpit.WithDelay(delay))(mux)); err != nil {
 		log.Fatal(err)
 	}
