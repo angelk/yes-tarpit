@@ -3,25 +3,55 @@ package tarpit
 import (
 	"context"
 	"crypto/rand"
-	_ "embed"
 	"encoding/hex"
-	"fmt"
-	"path"
+	"io"
+	"net/http"
+	"strconv"
 	"strings"
 	"time"
 )
 
-// DefaultDelay is the default duration to sleep before returning 404.
-const DefaultDelay = 5 * time.Second
+const (
+	// DefaultDelay is the default duration to sleep or trickle responses on 404 traps.
+	DefaultDelay = 5 * time.Second
+
+	// DefaultMaxConcurrent is the default cap on concurrent active tarpit requests.
+	// Additional 404 requests beyond this limit return 404 immediately to prevent self-DoS.
+	DefaultMaxConcurrent = 256
+
+	trickleChunks = 8
+)
+
+// TrapKind identifies which tarpit behavior was triggered for a 404 request.
+type TrapKind string
+
+const (
+	// TrapNotFound indicates a standard delayed 404 response.
+	TrapNotFound TrapKind = "not_found"
+	// TrapEnv indicates a fake .env response.
+	TrapEnv TrapKind = "env"
+	// TrapArchive indicates a trickle-streamed dummy archive response.
+	TrapArchive TrapKind = "archive"
+	// TrapDir indicates a fake HTML directory listing response.
+	TrapDir TrapKind = "dir"
+)
 
 type config struct {
-	delay time.Duration
+	delay          time.Duration
+	maxConcurrent  int
+	envTrap        bool
+	archiveTrap    bool
+	dirTrap        bool
+	ignorePrefixes []string
+	onTrap         func(r *http.Request, kind TrapKind)
+	dummyEnv       string
+	sem            chan struct{}
 }
 
 // Option configures the tarpit middleware.
 type Option func(*config)
 
-// WithDelay sets the sleep duration before returning 404.
+// WithDelay sets the sleep/trickle duration for tarpit responses.
 // Non-positive durations are ignored, keeping the default delay.
 func WithDelay(d time.Duration) Option {
 	return func(c *config) {
@@ -31,17 +61,168 @@ func WithDelay(d time.Duration) Option {
 	}
 }
 
+// WithMaxConcurrent caps the number of concurrent requests actively held in the tarpit.
+// When the limit is reached, excess 404 requests return 404 immediately.
+// Passing n <= 0 disables the concurrency limit.
+func WithMaxConcurrent(n int) Option {
+	return func(c *config) {
+		c.maxConcurrent = n
+	}
+}
+
+// WithEnvTrap enables or disables the fake .env response trap (enabled by default).
+func WithEnvTrap(enabled bool) Option {
+	return func(c *config) {
+		c.envTrap = enabled
+	}
+}
+
+// WithArchiveTrap enables or disables the dummy archive download trap (enabled by default).
+func WithArchiveTrap(enabled bool) Option {
+	return func(c *config) {
+		c.archiveTrap = enabled
+	}
+}
+
+// WithDirTrap enables or disables the fake HTML directory listing trap (enabled by default).
+func WithDirTrap(enabled bool) Option {
+	return func(c *config) {
+		c.dirTrap = enabled
+	}
+}
+
+// WithIgnorePrefixes skips all tarpit delays and traps for request paths starting
+// with any of the given prefixes (e.g. "/api/", "/healthz").
+func WithIgnorePrefixes(prefixes ...string) Option {
+	return func(c *config) {
+		for _, p := range prefixes {
+			if p == "" {
+				continue
+			}
+			if !strings.HasPrefix(p, "/") {
+				p = "/" + p
+			}
+			c.ignorePrefixes = append(c.ignorePrefixes, p)
+		}
+	}
+}
+
+// WithOnTrap registers an optional callback invoked whenever a 404 request triggers a trap.
+func WithOnTrap(fn func(r *http.Request, kind TrapKind)) Option {
+	return func(c *config) {
+		c.onTrap = fn
+	}
+}
+
 func newConfig(opts []Option) config {
-	cfg := config{delay: DefaultDelay}
+	cfg := config{
+		delay:         DefaultDelay,
+		maxConcurrent: DefaultMaxConcurrent,
+		envTrap:       true,
+		archiveTrap:   true,
+		dirTrap:       true,
+		dummyEnv:      buildDummyEnv(),
+	}
 	for _, opt := range opts {
 		if opt != nil {
 			opt(&cfg)
 		}
 	}
+	if cfg.maxConcurrent > 0 {
+		cfg.sem = make(chan struct{}, cfg.maxConcurrent)
+	}
 	return cfg
 }
 
+func (c *config) isIgnored(urlPath string) bool {
+	for _, prefix := range c.ignorePrefixes {
+		if strings.HasPrefix(urlPath, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *config) notify(r *http.Request, kind TrapKind) {
+	if c.onTrap != nil {
+		c.onTrap(r, kind)
+	}
+}
+
+func (c *config) handle404(w http.ResponseWriter, r *http.Request, writeOriginal404 func()) {
+	if c.sem != nil {
+		select {
+		case c.sem <- struct{}{}:
+			defer func() { <-c.sem }()
+		default:
+			writeOriginal404()
+			return
+		}
+	}
+
+	isGetOrHead := r.Method == http.MethodGet || r.Method == http.MethodHead
+	isHead := r.Method == http.MethodHead
+
+	if isGetOrHead && c.envTrap && isEnvRequest(r.URL.Path) {
+		c.notify(r, TrapEnv)
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		if isHead {
+			w.Header().Set("Content-Length", strconv.Itoa(len(c.dummyEnv)))
+			flushHeaderOnly(w, http.StatusOK)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, c.dummyEnv)
+		return
+	}
+
+	if isGetOrHead && c.archiveTrap && isArchiveRequest(r.URL.Path) {
+		c.notify(r, TrapArchive)
+		data := dummyArchiveForPath(r.URL.Path)
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Disposition", archiveContentDisposition(r.URL.Path))
+		if isHead {
+			sleep(r.Context(), c.delay)
+			w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+			flushHeaderOnly(w, http.StatusOK)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		trickleWrite(r.Context(), w, data, c.delay)
+		return
+	}
+
+	if isGetOrHead && c.dirTrap && isDirTrapRequest(r.URL.Path) {
+		c.notify(r, TrapDir)
+		sleep(r.Context(), c.delay)
+		listing := generateDummyDirListing(r.URL.Path)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		if isHead {
+			w.Header().Set("Content-Length", strconv.Itoa(len(listing)))
+			flushHeaderOnly(w, http.StatusOK)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, listing)
+		return
+	}
+
+	c.notify(r, TrapNotFound)
+	sleep(r.Context(), c.delay)
+	writeOriginal404()
+}
+
+func flushHeaderOnly(w http.ResponseWriter, statusCode int) {
+	w.WriteHeader(statusCode)
+	if gw, ok := w.(interface{ WriteHeaderNow() }); ok {
+		gw.WriteHeaderNow()
+	}
+}
+
 func sleep(ctx context.Context, d time.Duration) {
+	if d <= 0 {
+		return
+	}
 	timer := time.NewTimer(d)
 	defer timer.Stop()
 	select {
@@ -50,16 +231,45 @@ func sleep(ctx context.Context, d time.Duration) {
 	}
 }
 
-func isEnvRequest(path string) bool {
-	return strings.HasSuffix(path, ".env")
-}
+func trickleWrite(ctx context.Context, w http.ResponseWriter, data []byte, totalDelay time.Duration) {
+	if len(data) == 0 || totalDelay <= 0 {
+		_, _ = w.Write(data)
+		return
+	}
 
-var dummyEnv = fmt.Sprintf(
-	"API_KEY=sk_live_%s\nAI_TOKEN=ai_tok_%s\nDB_HOST=localhost\nDB_PORT=5432\nDB_NAME=app_prod\nDB_USER=app_user\nDB_PASSWORD=%s\n",
-	randomHex(16),
-	randomHex(16),
-	randomHex(12),
-)
+	chunks := trickleChunks
+	if len(data) < chunks {
+		chunks = len(data)
+	}
+	chunkSize := (len(data) + chunks - 1) / chunks
+	stepDelay := totalDelay / time.Duration(chunks)
+	rc := http.NewResponseController(w)
+
+	var slept time.Duration
+	for i := 0; i < chunks; i++ {
+		wait := stepDelay
+		if i == chunks-1 {
+			wait = totalDelay - slept
+		}
+		sleep(ctx, wait)
+		slept += wait
+		if ctx.Err() != nil {
+			return
+		}
+
+		start := i * chunkSize
+		end := start + chunkSize
+		if end > len(data) {
+			end = len(data)
+		}
+		if start < end {
+			if _, err := w.Write(data[start:end]); err != nil {
+				return
+			}
+			_ = rc.Flush()
+		}
+	}
+}
 
 func randomHex(nBytes int) string {
 	b := make([]byte, nBytes)
@@ -81,117 +291,3 @@ func randomName(minLen, maxLen int) string {
 	return string(b)
 }
 
-func generateDummyEnv() string {
-	return dummyEnv
-}
-
-var archiveExtensions = []string{
-	".tar.gz",
-	".tar.bz2",
-	".tar.xz",
-	".tgz",
-	".tbz2",
-	".txz",
-	".tar",
-	".zip",
-	".rar",
-	".7z",
-	".gz",
-	".bz2",
-	".xz",
-}
-
-func isArchiveRequest(path string) bool {
-	lower := strings.ToLower(path)
-	for _, ext := range archiveExtensions {
-		if strings.HasSuffix(lower, ext) {
-			return true
-		}
-	}
-	return false
-}
-
-//go:embed dummy_archive.gz
-var dummyArchiveData []byte
-
-// generateDummyArchive returns a hardcoded ~1MB gzip-compressed payload that decompresses to 1GB of zeros.
-func generateDummyArchive() []byte {
-	return dummyArchiveData
-}
-
-func archiveContentDisposition(urlPath string) string {
-	name := path.Base(urlPath)
-	if name == "" || name == "." || name == "/" {
-		name = "archive.gz"
-	}
-	name = strings.NewReplacer(`"`, "", "\r", "", "\n", "").Replace(name)
-	return fmt.Sprintf(`attachment; filename="%s"`, name)
-}
-
-var dirTrapKeywords = []string{
-	"code",
-	"backups",
-	"backup",
-	"admin",
-	"panel",
-	"wp-admin",
-	"phpmyadmin",
-	"cpanel",
-	"config",
-	"private",
-	"secret",
-	".git",
-	".svn",
-}
-
-func isDirTrapRequest(urlPath string) bool {
-	lower := strings.ToLower(urlPath)
-	for _, kw := range dirTrapKeywords {
-		if strings.Contains(lower, kw) {
-			return true
-		}
-	}
-	return false
-}
-
-func generateDummyDirListing(urlPath string) string {
-	cleanPath := path.Clean("/" + urlPath)
-	trimmed := strings.Trim(cleanPath, "/")
-	isRoot := trimmed == "" || !strings.Contains(trimmed, "/")
-	modTime := time.Now().Add(-48 * time.Hour).Format("2006-01-02")
-
-	var entries string
-	if isRoot {
-		entries = fmt.Sprintf(`   <tr><td><a href="backups/">backups/</a></td><td align="right">%s  </td><td align="right">  - </td><td>&nbsp;</td></tr>
-   <tr><td><a href="config/">config/</a></td><td align="right">%s  </td><td align="right">  - </td><td>&nbsp;</td></tr>
-   <tr><td><a href="db_dumps/">db_dumps/</a></td><td align="right">%s  </td><td align="right">  - </td><td>&nbsp;</td></tr>
-   <tr><td><a href="secrets/">secrets/</a></td><td align="right">%s  </td><td align="right">  - </td><td>&nbsp;</td></tr>`,
-			modTime, modTime, modTime, modTime,
-		)
-	} else {
-		f1 := randomName(4, 12)
-		f2 := randomName(4, 12)
-		entries = fmt.Sprintf(
-			`   <tr><td><a href="%s/">%s/</a></td><td align="right">%s  </td><td align="right">  - </td><td>&nbsp;</td></tr>
-   <tr><td><a href="%s/">%s/</a></td><td align="right">%s  </td><td align="right">  - </td><td>&nbsp;</td></tr>`,
-			f1, f1, modTime, f2, f2, modTime,
-		)
-	}
-
-	return fmt.Sprintf(`<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 3.2 Final//EN">
-<html>
- <head>
-  <title>Index of %s</title>
- </head>
- <body>
-<h1>Index of %s</h1>
-  <table>
-   <tr><th>Name</th><th>Last modified</th><th>Size</th><th>Description</th></tr>
-   <tr><th colspan="4"><hr></th></tr>
-   <tr><td><a href="../">Parent Directory</a></td><td>&nbsp;</td><td align="right">  - </td><td>&nbsp;</td></tr>
-%s
-   <tr><th colspan="4"><hr></th></tr>
-  </table>
-</body></html>
-`, cleanPath, cleanPath, entries)
-}

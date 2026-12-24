@@ -19,7 +19,6 @@ func main() {
 	delay := 3 * time.Second
 	r := gin.Default()
 	r.Use(tarpit.GinMiddleware(tarpit.WithDelay(delay)))
-	r.NoRoute(tarpit.GinMiddleware(tarpit.WithDelay(delay)))
 	r.StaticFS("/", fsys)
 
 	addr := os.Getenv("ADDR")
