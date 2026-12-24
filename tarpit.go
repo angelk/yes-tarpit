@@ -52,6 +52,13 @@ func isEnvRequest(path string) bool {
 	return strings.HasSuffix(path, ".env")
 }
 
+var dummyEnv = fmt.Sprintf(
+	"API_KEY=sk_live_%s\nAI_TOKEN=ai_tok_%s\nDB_HOST=localhost\nDB_PORT=5432\nDB_NAME=app_prod\nDB_USER=app_user\nDB_PASSWORD=%s\n",
+	randomHex(16),
+	randomHex(16),
+	randomHex(12),
+)
+
 func randomHex(nBytes int) string {
 	b := make([]byte, nBytes)
 	_, _ = rand.Read(b)
@@ -59,9 +66,5 @@ func randomHex(nBytes int) string {
 }
 
 func generateDummyEnv() string {
-	return fmt.Sprintf(
-		"API_KEY=sk_live_%s\nDB_HOST=localhost\nDB_PORT=5432\nDB_NAME=app_prod\nDB_USER=app_user\nDB_PASSWORD=%s\n",
-		randomHex(16),
-		randomHex(12),
-	)
+	return dummyEnv
 }

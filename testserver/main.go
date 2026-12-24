@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"time"
 
 	tarpit "github.com/angelk/yes-tarpit"
 )
@@ -27,8 +28,9 @@ func main() {
 		addr = ":8080"
 	}
 
-	log.Printf("listening on %s (tarpit delay: %s)", addr, tarpit.DefaultDelay)
-	if err := http.ListenAndServe(addr, tarpit.HTTPMiddleware()(mux)); err != nil {
+	delay := 3 * time.Second
+	log.Printf("listening on %s (tarpit delay: %s)", addr, delay)
+	if err := http.ListenAndServe(addr, tarpit.HTTPMiddleware(tarpit.WithDelay(delay))(mux)); err != nil {
 		log.Fatal(err)
 	}
 }

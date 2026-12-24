@@ -25,7 +25,10 @@ func TestEnvHelpers(t *testing.T) {
 	}
 
 	env := generateDummyEnv()
-	for _, key := range []string{"API_KEY=", "DB_HOST=", "DB_PORT=", "DB_NAME=", "DB_USER=", "DB_PASSWORD="} {
+	if env != generateDummyEnv() {
+		t.Fatal("expected generateDummyEnv to return the same credentials on every call")
+	}
+	for _, key := range []string{"API_KEY=", "AI_TOKEN=", "DB_HOST=", "DB_PORT=", "DB_NAME=", "DB_USER=", "DB_PASSWORD="} {
 		if !strings.Contains(env, key) {
 			t.Fatalf("expected dummy .env to contain %q, got:\n%s", key, env)
 		}
