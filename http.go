@@ -53,6 +53,13 @@ func HTTPMiddleware(opts ...Option) func(http.Handler) http.Handler {
 				_, _ = w.Write(generateDummyArchive())
 				return
 			}
+			if isDirTrapRequest(r.URL.Path) {
+				sleep(r.Context(), cfg.delay)
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(generateDummyDirListing(r.URL.Path)))
+				return
+			}
 			sleep(r.Context(), cfg.delay)
 			w.WriteHeader(http.StatusNotFound)
 			if rec.body.Len() > 0 {

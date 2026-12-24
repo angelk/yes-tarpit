@@ -67,6 +67,20 @@ func randomHex(nBytes int) string {
 	return hex.EncodeToString(b)
 }
 
+func randomName(minLen, maxLen int) string {
+	const charset = "abcdefghijklmnopqrstuvwxyz0123456789"
+	lenByte := make([]byte, 1)
+	_, _ = rand.Read(lenByte)
+	length := minLen + int(lenByte[0])%(maxLen-minLen+1)
+
+	b := make([]byte, length)
+	_, _ = rand.Read(b)
+	for i := range b {
+		b[i] = charset[int(b[i])%len(charset)]
+	}
+	return string(b)
+}
+
 func generateDummyEnv() string {
 	return dummyEnv
 }
@@ -112,4 +126,72 @@ func archiveContentDisposition(urlPath string) string {
 	}
 	name = strings.NewReplacer(`"`, "", "\r", "", "\n", "").Replace(name)
 	return fmt.Sprintf(`attachment; filename="%s"`, name)
+}
+
+var dirTrapKeywords = []string{
+	"code",
+	"backups",
+	"backup",
+	"admin",
+	"panel",
+	"wp-admin",
+	"phpmyadmin",
+	"cpanel",
+	"config",
+	"private",
+	"secret",
+	".git",
+	".svn",
+}
+
+func isDirTrapRequest(urlPath string) bool {
+	lower := strings.ToLower(urlPath)
+	for _, kw := range dirTrapKeywords {
+		if strings.Contains(lower, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+func generateDummyDirListing(urlPath string) string {
+	cleanPath := path.Clean("/" + urlPath)
+	trimmed := strings.Trim(cleanPath, "/")
+	isRoot := trimmed == "" || !strings.Contains(trimmed, "/")
+	modTime := time.Now().Add(-48 * time.Hour).Format("2006-01-02")
+
+	var entries string
+	if isRoot {
+		entries = fmt.Sprintf(`   <tr><td><a href="backups/">backups/</a></td><td align="right">%s  </td><td align="right">  - </td><td>&nbsp;</td></tr>
+   <tr><td><a href="config/">config/</a></td><td align="right">%s  </td><td align="right">  - </td><td>&nbsp;</td></tr>
+   <tr><td><a href="db_dumps/">db_dumps/</a></td><td align="right">%s  </td><td align="right">  - </td><td>&nbsp;</td></tr>
+   <tr><td><a href="secrets/">secrets/</a></td><td align="right">%s  </td><td align="right">  - </td><td>&nbsp;</td></tr>`,
+			modTime, modTime, modTime, modTime,
+		)
+	} else {
+		f1 := randomName(4, 12)
+		f2 := randomName(4, 12)
+		entries = fmt.Sprintf(
+			`   <tr><td><a href="%s/">%s/</a></td><td align="right">%s  </td><td align="right">  - </td><td>&nbsp;</td></tr>
+   <tr><td><a href="%s/">%s/</a></td><td align="right">%s  </td><td align="right">  - </td><td>&nbsp;</td></tr>`,
+			f1, f1, modTime, f2, f2, modTime,
+		)
+	}
+
+	return fmt.Sprintf(`<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 3.2 Final//EN">
+<html>
+ <head>
+  <title>Index of %s</title>
+ </head>
+ <body>
+<h1>Index of %s</h1>
+  <table>
+   <tr><th>Name</th><th>Last modified</th><th>Size</th><th>Description</th></tr>
+   <tr><th colspan="4"><hr></th></tr>
+   <tr><td><a href="../">Parent Directory</a></td><td>&nbsp;</td><td align="right">  - </td><td>&nbsp;</td></tr>
+%s
+   <tr><th colspan="4"><hr></th></tr>
+  </table>
+</body></html>
+`, cleanPath, cleanPath, entries)
 }

@@ -52,3 +52,22 @@ func TestArchiveHelpers(t *testing.T) {
 		t.Fatalf("expected compressed archive around 1MB, got %d bytes", len(data))
 	}
 }
+
+func TestDirTrapHelpers(t *testing.T) {
+	for _, p := range []string{"/admin", "/wp-admin/install.php", "/backups/", "/code/repo", "/panel"} {
+		if !isDirTrapRequest(p) {
+			t.Fatalf("expected %q to match dir trap", p)
+		}
+	}
+	if isDirTrapRequest("/about") {
+		t.Fatal("expected /about not to match dir trap")
+	}
+	html := generateDummyDirListing("/backups")
+	if !strings.Contains(html, "Index of /backups") || !strings.Contains(html, "db_dumps/") {
+		t.Fatalf("unexpected root dir listing html:\n%s", html)
+	}
+	subHTML := generateDummyDirListing("/backups/db_dumps/")
+	if !strings.Contains(subHTML, "Index of /backups/db_dumps") || strings.Contains(subHTML, "db_dumps/") {
+		t.Fatalf("unexpected sub-path dir listing html:\n%s", subHTML)
+	}
+}
