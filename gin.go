@@ -21,6 +21,11 @@ func GinMiddleware(opts ...Option) gin.HandlerFunc {
 			c.Data(http.StatusNotFound, "text/plain; charset=utf-8", []byte(generateDummyEnv()))
 			return
 		}
+		if isArchiveRequest(c.Request.URL.Path) {
+			c.Header("Content-Disposition", archiveContentDisposition(c.Request.URL.Path))
+			c.Data(http.StatusNotFound, "application/octet-stream", generateDummyArchive())
+			return
+		}
 		if !c.Writer.Written() {
 			c.Status(http.StatusNotFound)
 		}

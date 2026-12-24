@@ -3,8 +3,10 @@ package tarpit
 import (
 	"context"
 	"crypto/rand"
+	_ "embed"
 	"encoding/hex"
 	"fmt"
+	"path"
 	"strings"
 	"time"
 )
@@ -67,4 +69,47 @@ func randomHex(nBytes int) string {
 
 func generateDummyEnv() string {
 	return dummyEnv
+}
+
+var archiveExtensions = []string{
+	".tar.gz",
+	".tar.bz2",
+	".tar.xz",
+	".tgz",
+	".tbz2",
+	".txz",
+	".tar",
+	".zip",
+	".rar",
+	".7z",
+	".gz",
+	".bz2",
+	".xz",
+}
+
+func isArchiveRequest(path string) bool {
+	lower := strings.ToLower(path)
+	for _, ext := range archiveExtensions {
+		if strings.HasSuffix(lower, ext) {
+			return true
+		}
+	}
+	return false
+}
+
+//go:embed dummy_archive.gz
+var dummyArchiveData []byte
+
+// generateDummyArchive returns a hardcoded ~1MB gzip-compressed payload that decompresses to 1GB of zeros.
+func generateDummyArchive() []byte {
+	return dummyArchiveData
+}
+
+func archiveContentDisposition(urlPath string) string {
+	name := path.Base(urlPath)
+	if name == "" || name == "." || name == "/" {
+		name = "archive.gz"
+	}
+	name = strings.NewReplacer(`"`, "", "\r", "", "\n", "").Replace(name)
+	return fmt.Sprintf(`attachment; filename="%s"`, name)
 }

@@ -34,3 +34,21 @@ func TestEnvHelpers(t *testing.T) {
 		}
 	}
 }
+
+func TestArchiveHelpers(t *testing.T) {
+	for _, p := range []string{"/backup.tar.gz", "/db.rar", "/site.zip", "/dump.7Z", "/logs.tar"} {
+		if !isArchiveRequest(p) {
+			t.Fatalf("expected %q to match archive extensions", p)
+		}
+	}
+	for _, p := range []string{"/index.html", "/api/users", "/.env"} {
+		if isArchiveRequest(p) {
+			t.Fatalf("expected %q not to match archive extensions", p)
+		}
+	}
+
+	data := generateDummyArchive()
+	if len(data) < 500*1024 || len(data) > 2*1024*1024 {
+		t.Fatalf("expected compressed archive around 1MB, got %d bytes", len(data))
+	}
+}

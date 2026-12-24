@@ -47,6 +47,13 @@ func HTTPMiddleware(opts ...Option) func(http.Handler) http.Handler {
 				_, _ = w.Write([]byte(generateDummyEnv()))
 				return
 			}
+			if isArchiveRequest(r.URL.Path) {
+				w.Header().Set("Content-Type", "application/octet-stream")
+				w.Header().Set("Content-Disposition", archiveContentDisposition(r.URL.Path))
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write(generateDummyArchive())
+				return
+			}
 			w.WriteHeader(http.StatusNotFound)
 			if rec.body.Len() > 0 {
 				_, _ = w.Write(rec.body.Bytes())
